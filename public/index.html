@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Talk to Olivia — Tavus Demo</title>
+    <script crossorigin src="https://unpkg.com/@daily-co/daily-js"></script>
+    <style>
+      :root {
+        --bg: #0b0d12;
+        --panel: #13161d;
+        --accent: #7c5cff;
+        --text: #e6e8ee;
+        --muted: #8a90a0;
+        --ok: #2ecc71;
+        --err: #ff5c6c;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0; padding: 0;
+        background: var(--bg); color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        min-height: 100vh;
+      }
+      header {
+        padding: 24px 32px; display: flex; align-items: center; justify-content: space-between;
+        border-bottom: 1px solid #1e2230;
+      }
+      header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+      header .status { font-size: 13px; color: var(--muted); }
+      header .status.ok { color: var(--ok); }
+      header .status.err { color: var(--err); }
+
+      main {
+        max-width: 1100px; margin: 0 auto; padding: 32px;
+        display: grid; grid-template-columns: 1.3fr 1fr; gap: 24px;
+      }
+      @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+      .panel {
+        background: var(--panel); border: 1px solid #1e2230; border-radius: 14px;
+        padding: 20px; min-height: 420px;
+      }
+
+      #video-stage {
+        position: relative; background: #000; border-radius: 10px;
+        aspect-ratio: 16 / 9; overflow: hidden;
+        display: flex; align-items: center; justify-content: center;
+      }
+      #video-stage .placeholder {
+        color: var(--muted); text-align: center; padding: 24px;
+      }
+      #video-stage video {
+        width: 100%; height: 100%; object-fit: cover; background: #000;
+      }
+
+      .controls { display: flex; gap: 12px; margin-top: 16px; }
+      button {
+        background: var(--accent); color: white; border: 0;
+        border-radius: 10px; padding: 12px 18px; font-size: 14px; font-weight: 600;
+        cursor: pointer; transition: transform 0.05s ease, opacity 0.15s ease;
+      }
+      button:hover { transform: translateY(-1px); }
+      button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+      button.secondary { background: #2a2f3d; }
+
+      h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em;
+           color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+      ol { padding-left: 20px; line-height: 1.6; color: #c7cad2; font-size: 14px; }
+      ol li { margin-bottom: 8px; }
+      code { background: #1a1e29; padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+      .tip { color: var(--muted); font-size: 12px; margin-top: 16px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>AMA Demo — Olivia (Tavus)</h1>
+      <div id="status" class="status">idle</div>
+    </header>
+
+    <main>
+      <section class="panel">
+        <div id="video-stage">
+          <div class="placeholder">
+            Click <strong>Start conversation</strong> to launch Olivia.
+            Your mic and camera will turn on.
+          </div>
+        </div>
+        <div class="controls">
+          <button id="start-btn">Start conversation</button>
+          <button id="mute-btn" class="secondary" disabled>Mute mic</button>
+          <button id="end-btn" class="secondary" disabled>End call</button>
+        </div>
+        <p class="tip">
+          Tip: allow mic + camera access. If Olivia doesn't hear you, check the browser
+          permissions icon in the URL bar.
+        </p>
+      </section>
+
+      <aside class="panel">
+        <h2>Try this demo script</h2>
+        <ol>
+          <li>"Can you please resume Emma's line?"</li>
+          <li>When she asks which Emma — say <code>Thompson</code></li>
+          <li>Confirm <code>yes</code> to resume.</li>
+          <li>"Can you activate my iPhone 14?"</li>
+          <li>Give any 15-digit IMEI.</li>
+          <li>Ask for the <code>Business Unlimited $50</code> plan.</li>
+          <li>Say <code>yes</code> to keep area code 314.</li>
+          <li>Ask "what's the status of my last activation?"</li>
+          <li>"No, thanks" to end.</li>
+        </ol>
+        <p class="tip">
+          The script is primed in the conversational context sent to Tavus — Olivia should
+          respond with ticket <code>#853234</code> and number <code>314-234-2900</code>.
+        </p>
+      </aside>
+    </main>
+
+    <script>
+      const statusEl = document.getElementById('status');
+      const stage = document.getElementById('video-stage');
+      const startBtn = document.getElementById('start-btn');
+      const muteBtn = document.getElementById('mute-btn');
+      const endBtn = document.getElementById('end-btn');
+
+      let call = null;
+      let conversationId = null;
+      let muted = false;
+
+      function setStatus(text, kind = '') {
+        statusEl.textContent = text;
+        statusEl.className = 'status ' + kind;
+      }
+
+      function clearStage() {
+        stage.innerHTML = '';
+      }
+
+      function renderTrack(participant) {
+        if (!participant || participant.local) return;
+        const videoTrack = participant.tracks?.video?.persistentTrack;
+        const audioTrack = participant.tracks?.audio?.persistentTrack;
+        if (!videoTrack && !audioTrack) return;
+
+        let el = stage.querySelector('video');
+        if (!el) {
+          clearStage();
+          el = document.createElement('video');
+          el.autoplay = true;
+          el.playsInline = true;
+          stage.appendChild(el);
+        }
+
+        const stream = new MediaStream();
+        if (videoTrack) stream.addTrack(videoTrack);
+        if (audioTrack) stream.addTrack(audioTrack);
+        el.srcObject = stream;
+      }
+
+      async function start() {
+        startBtn.disabled = true;
+        setStatus('creating conversation…');
+        try {
+          const res = await fetch('/api/create-conversation', { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Failed to create conversation');
+
+          conversationId = data.conversation_id;
+          const url = data.conversation_url;
+          if (!url) throw new Error('No conversation_url returned from Tavus');
+
+          setStatus('joining…');
+          call = window.DailyIframe.createCallObject({
+            audioSource: true,
+            videoSource: true,
+          });
+
+          call.on('participant-joined', (e) => renderTrack(e.participant));
+          call.on('participant-updated', (e) => renderTrack(e.participant));
+          call.on('left-meeting', () => {
+            setStatus('ended');
+            muteBtn.disabled = true;
+            endBtn.disabled = true;
+            startBtn.disabled = false;
+            clearStage();
+            stage.innerHTML =
+              '<div class="placeholder">Call ended. Click Start conversation to try again.</div>';
+          });
+          call.on('error', (e) => {
+            console.error(e);
+            setStatus('error: ' + (e.errorMsg || 'unknown'), 'err');
+          });
+
+          await call.join({ url });
+          setStatus('connected', 'ok');
+          muteBtn.disabled = false;
+          endBtn.disabled = false;
+
+          for (const p of Object.values(call.participants())) renderTrack(p);
+        } catch (err) {
+          console.error(err);
+          setStatus('error: ' + err.message, 'err');
+          startBtn.disabled = false;
+        }
+      }
+
+      async function end() {
+        endBtn.disabled = true;
+        try {
+          if (call) {
+            await call.leave();
+            call.destroy();
+            call = null;
+          }
+        } catch (e) { console.warn(e); }
+        if (conversationId) {
+          fetch('/api/end-conversation', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ conversation_id: conversationId }),
+          }).catch(() => {});
+          conversationId = null;
+        }
+      }
+
+      function toggleMute() {
+        if (!call) return;
+        muted = !muted;
+        call.setLocalAudio(!muted);
+        muteBtn.textContent = muted ? 'Unmute mic' : 'Mute mic';
+      }
+
+      startBtn.addEventListener('click', start);
+      endBtn.addEventListener('click', end);
+      muteBtn.addEventListener('click', toggleMute);
+      window.addEventListener('beforeunload', () => { if (call) end(); });
+    </script>
+  </body>
+</html>
